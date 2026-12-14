@@ -149,7 +149,7 @@ class MainWindow(QMainWindow):
         self.day = QLineEdit(); self.day.setPlaceholderText('YYYY-MM-DD'); form.addRow('Collection date',self.day)
         self.day_uncertain = QCheckBox('Uncertain transcription'); form.addRow('',self.day_uncertain)
         self.run_btn = QPushButton('Compare and record audit'); self.run_btn.setEnabled(False); self.run_btn.clicked.connect(self.run_audit); self.run_btn.setObjectName('primary'); rl.addWidget(self.run_btn)
-        rl.addWidget(QLabel('Smart analysis • deterministic checks / AI offline')); self.metrics = QLabel('Not evaluated'); self.metrics.setObjectName('metric'); rl.addWidget(self.metrics); self.result = QLabel('No comparison yet'); self.result.setWordWrap(True); rl.addWidget(self.result)
+        rl.addWidget(QLabel('Manual evidence review • deterministic checks')); self.metrics = QLabel('Not evaluated'); self.metrics.setObjectName('metric'); rl.addWidget(self.metrics); self.result = QLabel('No comparison yet'); self.result.setWordWrap(True); rl.addWidget(self.result)
         self.findings = self.table(['Field','Observed','Reference','Finding']); rl.addWidget(self.findings,1)
         self.details = QPlainTextEdit(); self.details.setReadOnly(True); self.details.setMinimumHeight(100); self.details.setMaximumHeight(160); rl.addWidget(self.details)
         self.findings.currentCellChanged.connect(self.show_finding)
@@ -168,12 +168,20 @@ class MainWindow(QMainWindow):
         agent_page=self.tabs.widget(self.pages["Agent Studio"]); agent_tabs=QTabWidget(); self.agent_tabs=agent_tabs; agent_tabs.addTab(self.agent_setup,'Agent configuration'); self.knowledge_panel=KnowledgePanel(ledger); agent_tabs.addTab(self.knowledge_panel,'Document profiles & rules'); agent_page.layout().insertWidget(2,agent_tabs,1)
         for name in ('Document Library','Laboratory Rules'):
             btn=QPushButton('Open document profiles and rules'); btn.clicked.connect(lambda: (self.navigate('Agent Studio'),agent_tabs.setCurrentIndex(1))); self.tabs.widget(self.pages[name]).layout().insertWidget(2,btn)
-        self.agent_chat=AgentChat(ledger,self.settings,self.workflows_idle,runtime_root=workspace.runtime if workspace else None); agent_tabs.addTab(self.agent_chat.runtime_settings,'Local AI runtime')
+        self.agent_chat=AgentChat(ledger,self.settings,self.workflows_idle,runtime_root=workspace.runtime if workspace else None,development=workspace.development if workspace else True); agent_tabs.addTab(self.agent_chat.runtime_settings,'Local AI runtime')
         _, chat_layout=self.page('The DocArchWizard','Your intelligent quality management assistant'); chat_layout.addWidget(self.agent_chat,1)
         _, order_layout=self.page('Work Order Qualification','Automatic structured reconciliation — synthetic only')
         self.order_panel=OrderPanel(ledger,self.agent_chat,lambda:self.navigate('The DocArchWizard'),self.refresh); order_layout.addWidget(self.order_panel,1)
         self.qa_panel.open_job.connect(self.open_workflow_review)
         self.qa_panel.discuss_job.connect(self.discuss_workflow_audit)
+        from .document_scan_ui import DocumentScanPanel
+        _, scan_layout=self.page("Document Scanner", "Local OCR and original document evidence")
+        self.scan_panel=DocumentScanPanel(ledger); scan_layout.addWidget(self.scan_panel,1)
+        self.simulator_panel=None
+        if workspace and workspace.development:
+            from .simulator_ui import SimulatorPanel
+            _, simulator_layout=self.page("Synthetic Laboratory", "Development-only document generation")
+            self.simulator_panel=SimulatorPanel(); simulator_layout.addWidget(self.simulator_panel,1)
         self.build_settings()
         if identity is not None and identity.role!='Administrator':
             self.tabs.widget(self.pages['Agent Studio']).setEnabled(False)
@@ -238,6 +246,19 @@ class MainWindow(QMainWindow):
             self.agent_chat.focus_audit(audit['id'],'*'); self.navigate('The DocArchWizard')
             self.agent_chat.entry.setPlainText('Explain the findings of this audit and recommend next steps.'); self.agent_chat.entry.setFocus()
         except Exception as exc: QMessageBox.warning(self,'Audit unavailable',str(exc))
+
+    def open_saved_audit(self,aid):
+        row=self.ledger.get(aid)
+        if not self.ledger.verify(row['digest']): raise ValueError('Audit evidence failed integrity verification.')
+        self.refresh(); self.navigate('Audit History')
+        for i in range(self.history.rowCount()):
+            if self.history.item(i,0).text()==str(aid):
+                self.history.setCurrentCell(i,0); self.show_history(); return
+        # Older records remain reachable even outside the recent 200-row listing.
+        payload=json.loads(row['payload']); i=self.history.rowCount(); self.history.insertRow(i)
+        for j,v in enumerate((aid,row['created'],payload['order_id'] or 'BLOCKED','Match' if payload['clean'] else 'Review required',row['source_name'])):
+            self.history.setItem(i,j,QTableWidgetItem(str(v)))
+        self.history.setCurrentCell(i,0); self.show_history()
 
     def open_workflow_review(self, jid):
         self.correction_panel.open_job(jid); self.navigate("Corrections")
@@ -456,6 +477,12 @@ class MainWindow(QMainWindow):
             except Exception as exc: QMessageBox.warning(self,'Export failed (existing files are not overwritten)',str(exc))
 
     def closeEvent(self,event):
+        scanner=getattr(self,"scan_panel",None)
+        if scanner and scanner.worker and scanner.worker.isRunning():
+            event.ignore(); self.statusBar().showMessage("Document scanning is still running."); return
+        simulator=getattr(self,"simulator_panel",None)
+        if simulator and simulator.worker and simulator.worker.isRunning():
+            event.ignore(); self.statusBar().showMessage("Synthetic generation is still running."); return
         if self.worker is not None or self.intake_panel.busy or self.qa_panel.busy or self.agent_chat.worker is not None or self.agent_chat.discovery is not None: event.ignore(); self.statusBar().showMessage('A workflow is still running.'); return
         if self.settings.value('remember_layout',True,type=bool):
             self.settings.setValue('geometry',self.saveGeometry()); self.settings.setValue('audit_split',self.audit_split.saveState())

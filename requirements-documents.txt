@@ -1,0 +1,4 @@
+# Optional local document recognition dependencies; Tesseract 5 English runtime required separately.
+Pillow>=10,<13
+pypdfium2>=4.30,<6
+zxing-cpp>=2.3,<4

@@ -13,13 +13,15 @@ from .local_setup import Resources, physical_ram, preset
 import os
 import time
 from .agent_actions import ActionGateway, parse_reply
-from .batch_tools import BATCH_TOOLS, describe, result_text, requested_tool
+from .batch_tools import BATCH_TOOLS, describe, result_text
 from PySide6.QtCore import QThread, Signal, Qt, QTimer
 from PySide6.QtGui import QShortcut, QKeySequence
 from .theme import appearance
-from .operation_memory import latest_receipt, explicit_operation, receipt_report
+from .operation_memory import latest_receipt, explicit_operation, receipt_report, is_result_followup
 from .audit_presentation import report_cards
 from .workflows import Workflows
+from .capabilities import registry, navigation_request, resolve_link, result_links, link, operation_request
+from .application_intelligence import is_overview, snapshot, report
 from PySide6.QtWidgets import QLineEdit,QSpinBox,QCheckBox,QScrollArea,QFrame,QGroupBox,QListWidget
 
 class AgentWorker(QThread):
@@ -61,9 +63,10 @@ class ChatComposer(QPlainTextEdit):
         super().keyPressEvent(event)
 
 class AgentChat(QWidget):
-    def __init__(self,ledger,settings,changed=lambda:None,runtime_root=None):
+    def __init__(self,ledger,settings,changed=lambda:None,runtime_root=None,development=True):
         super().__init__(); self.ledger=ledger; self.settings=settings; self.history=AgentHistory(ledger); self.context='general'; self.session=self.history.new_session(); self.worker=None; self.discovery=None; self.gateway=ActionGateway(ledger); self.changed=changed; l=QVBoxLayout(self)
         self.status=StatusLabel('Local model optional • synthetic data only • operation-specific human approval'); self.status.setWordWrap(True); l.addWidget(self.status)
+        self.development=development
         self.runtime=ManagedRuntime(runtime_root if runtime_root is not None else ledger.root)
         self.provider=None; self.pending_text=''; self.preview_label=None; self.started=0.; self.first_text=None
         self.idle_timer=QTimer(self); self.idle_timer.setSingleShot(True); self.idle_timer.timeout.connect(self.unload)
@@ -92,6 +95,7 @@ class AgentChat(QWidget):
         main=QWidget(); l=QVBoxLayout(main); l.setContentsMargins(0,0,0,0); body.addWidget(main,1)
         shortcuts=QHBoxLayout(); l.addLayout(shortcuts)
         for text,question in [('Run QA/QC','Run QA/QC on the pending queue'),('Analyze findings','Analyze saved audit findings'),('Load demo batch','Load demos and run QA'),('Teach a rule','I want to teach you a company rule: ')]:
+            if text=='Load demo batch' and not self.development: continue
             b=QPushButton(text); b.clicked.connect(lambda checked=False,q=question:self.compose(q)); shortcuts.addWidget(b)
         self.transcript=QScrollArea(); self.transcript.setWidgetResizable(True); self.transcript.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.conversation=QWidget(); self.conversation.setObjectName('chatConversation'); self.bubbles=QVBoxLayout(self.conversation); self.bubbles.setContentsMargins(14,14,14,14); self.bubbles.setSpacing(12); self.bubbles.addStretch(1); self.transcript.setWidget(self.conversation); l.addWidget(self.transcript,1)
@@ -140,7 +144,7 @@ class AgentChat(QWidget):
         QTimer.singleShot(0,self._scroll_latest)
     def _scroll_latest(self):
         bar=self.transcript.verticalScrollBar(); bar.setValue(bar.maximum())
-    def bubble(self,role,stamp,text,operation_id=None):
+    def bubble(self,role,stamp,text,operation_id=None,links=()):
         user=role=='user'; system=role=='runtime'
         row=QWidget(); h=QHBoxLayout(row); h.setContentsMargins(0,0,0,0); h.setSpacing(0)
         frame=QFrame(); frame.setObjectName('chatBubble'); v=QVBoxLayout(frame); v.setContentsMargins(15,11,15,12); v.setSpacing(5)
@@ -164,8 +168,12 @@ class AgentChat(QWidget):
             toggle=QPushButton('View audit details'); toggle.setCheckable(True); toggle.toggled.connect(detail.setVisible); toggle.toggled.connect(lambda checked:toggle.setText('Hide audit details' if checked else 'View audit details')); v.addWidget(toggle); v.addWidget(detail)
         if system:
             pending=re.match(r'Operation #(\d+) requested\.',text)
-            if pending and int(pending.group(1)) in self.gateway.pending():
+            if pending and self.development and int(pending.group(1)) in self.gateway.pending() and self.gateway.get(int(pending.group(1)))['session']==self.session:
                 aid=int(pending.group(1)); button=QPushButton('Review authorization'); button.clicked.connect(lambda checked=False,key=aid:self.review_inline(key)); v.addWidget(button)
+        if not user:
+            for item in links if isinstance(links,list) else ():
+                if not isinstance(item,dict) or not isinstance(item.get('label'),str): continue
+                button=QPushButton(item['label']); button.clicked.connect(lambda checked=False,target=item:self.follow_link(target)); v.addWidget(button)
         if user: h.addStretch(1)
         h.addWidget(frame,4)
         if not user: h.addStretch(1)
@@ -199,9 +207,12 @@ class AgentChat(QWidget):
             buttons=QHBoxLayout(); inner.addLayout(buttons)
             evidence=QPushButton('Inspect original'); evidence.clicked.connect(lambda checked=False, finding=f:self.inspect_receipt_evidence(finding)); buttons.addWidget(evidence)
             correction=QPushButton('Open current record'); correction.clicked.connect(lambda checked=False, finding=f:self.open_receipt_record(finding)); buttons.addWidget(correction)
+        queue=QPushButton('Open QA/QC pipeline'); queue.clicked.connect(lambda:self.follow_link(link('qa','Open QA/QC pipeline'))); layout.addWidget(queue)
         details=QWidget(); detail_layout=QVBoxLayout(details)
         for r in report['records']:
             label(f"Audit #{r['audit_id'] or '—'} · {r['order_id']} · {r['state_at_execution']} · {r['integrity']}",detail_layout)
+            if r['audit_id'] and r['integrity']=='verified':
+                btn=QPushButton('Open saved audit'); btn.clicked.connect(lambda checked=False,aid=r['audit_id']:self.follow_link(link('saved_audit','Open audit',aid))); detail_layout.addWidget(btn)
         details.hide(); toggle=QPushButton('View record identifiers'); toggle.setCheckable(True); toggle.toggled.connect(details.setVisible); toggle.toggled.connect(lambda checked:toggle.setText('Hide record identifiers' if checked else 'View record identifiers')); layout.addWidget(toggle); layout.addWidget(details)
         label('Saved synthetic results, not a new audit or current compliance claim. No live Element records accessed.',layout)
     def inspect_receipt_evidence(self,finding):
@@ -227,7 +238,9 @@ class AgentChat(QWidget):
             try: stamp=datetime.fromisoformat(r['created']).astimezone().strftime('%b %d, %I:%M %p')
             except ValueError: stamp=r['created']
             role='runtime' if r['model']=='DocArchWizard runtime' else r['role']
-            self.bubble(role,stamp,r['message'],r.get('operation_id'))
+            try: links=json.loads(r.get('links','[]'))
+            except (ValueError,TypeError): links=[]
+            self.bubble(role,stamp,r['message'],r.get('operation_id'),links)
         if self.worker is not None and self.worker.context==self.context:
             self.preview_label=self.bubble('assistant','Generating…',self.pending_text or 'Thinking…')
         self.scroll_latest()
@@ -243,7 +256,7 @@ class AgentChat(QWidget):
         self.context='general'; self.refresh(); self.status.setText('General conversation • explicit approval for operations')
     def new_context(self):
         if self.worker is not None: return
-        self.session=self.history.new_session(); self.context='general'; self.reload_conversations(); self.refresh(); self.status.setText('New conversation • previous messages kept locally')
+        self.session=self.history.new_session(); self.context='general'; self.reload_conversations(); self.reload_actions(); self.refresh(); self.status.setText('New conversation • previous messages kept locally')
     def reload_conversations(self):
         self.chat_history.clear(); self.chat_history.addItem('Current conversation',self.session); self.session_list.clear(); self.session_list.addItem('Current conversation'); self.session_list.item(0).setData(Qt.ItemDataRole.UserRole,self.session)
         for row in self.history.sessions():
@@ -253,12 +266,12 @@ class AgentChat(QWidget):
         self.entry.setPlainText(question); self.entry.setFocus()
     def open_history_item(self,item):
         if self.worker is not None: return
-        self.session=item.data(Qt.ItemDataRole.UserRole); self.context='general'; self.reload_conversations(); self.refresh()
+        self.session=item.data(Qt.ItemDataRole.UserRole); self.context='general'; self.reload_conversations(); self.reload_actions(); self.refresh()
     def open_conversation(self):
         if self.worker is not None: return
         session=self.chat_history.currentData()
         if session:
-            self.session=session; self.context='general'; self.reload_conversations(); self.refresh()
+            self.session=session; self.context='general'; self.reload_conversations(); self.reload_actions(); self.refresh()
     def save_memory(self):
         from .agent_memory import save_note
         if self.worker is not None: return
@@ -267,16 +280,67 @@ class AgentChat(QWidget):
         try:
             path=save_note(self.ledger.root,note); self.status.setText('Memory saved locally: '+str(path))
         except (OSError,ValueError) as exc: self.status.setText(str(exc))
+    def capability_registry(self):
+        identity=getattr(self.window(),'identity',None)
+        return registry(self.development,identity is None or identity.role=='Administrator')
+
+    def follow_link(self,item):
+        try:
+            cap,record=resolve_link(self.ledger,self.capability_registry(),item)
+            window=self.window()
+            if cap.page:
+                if cap.page not in window.pages: raise ValueError('Page is not installed.')
+                window.navigate(cap.page)
+            elif cap.key=='saved_audit': window.open_saved_audit(record['id'])
+            elif cap.key=='record': window.open_workflow_review(record['id'])
+            else:
+                source=Workflows(self.ledger).original(record)
+                dialog=QMessageBox(self); dialog.setWindowTitle('Verified original synthetic COC'); dialog.setTextFormat(Qt.TextFormat.PlainText); dialog.setText(json.dumps(source,indent=2,ensure_ascii=False)); dialog.exec()
+        except Exception as exc: self.status.setText('Navigation unavailable: '+str(exc))
+
+    def runtime_message(self,text,links=(),operation_id=None):
+        self.history.message(text,self.context,'assistant','DocArchWizard runtime',self.session,operation_id=operation_id,links=links)
+        self.reload_conversations(); self.reload_actions(); self.refresh()
+        self.status.setText('Operation requested • approval required' if text.startswith('Operation #') and 'requested.' in text else 'Application response • no new operation executed')
+
+    def host_request(self,question,prior):
+        # Host-owned requests work without inference and do not trust model prose.
+        try:
+            target=navigation_request(question,self.ledger,self.capability_registry())
+            if target:
+                self.runtime_message('Open the requested application destination using this button.',[target]); return True
+            action=operation_request(question,self.context,prior,self.ledger,self.capability_registry())
+            if action:
+                aid=self.gateway.propose(action,session=self.session)
+                self.runtime_message(f'Operation #{aid} requested. No operation executed; review and explicitly authorize it.'); return True
+            if re.fullmatch(r'(?:what can you do|show(?: me)? (?:your )?capabilities|list (?:your )?tools)[.!?]?',question.strip(),re.I):
+                caps=self.capability_registry().available()
+                self.runtime_message('Available application capabilities:\n'+ '\n'.join(f'• {c.label}'+(' (authorization required)' if c.scope=='approval' else '') for c in caps),[link(c.key,'Open '+c.label) for c in caps if c.page]); return True
+            if self.context=='general' and is_result_followup(question):
+                requested=explicit_operation(question)
+                receipt=latest_receipt(self.ledger,self.session,requested)
+                if receipt:
+                    self.runtime_message(receipt_report(receipt),operation_id=receipt['request_id']); return True
+                if requested is not None:
+                    self.runtime_message(f'No completed operation #{requested} is available.'); return True
+            if is_overview(question,self.context) or (self.context=='general' and re.fullmatch(r'(?:show(?: me)?|list|display) (?:the |all )?(?:discrepancies|findings|errors|issues|failed audits)[.!?]?',question.strip(),re.I)):
+                data=snapshot(self.ledger,question)
+                self.runtime_message(report(data),[link('qa','Open QA/QC pipeline'),link('corrections','Open corrections'),*result_links(self.ledger,data)]); return True
+        except Exception as exc:
+            self.runtime_message('Request not completed: '+str(exc)); return True
+        return False
+
     def send(self):
         if self.worker is not None or self.discovery is not None: return
         question=self.entry.toPlainText().strip(); context=self.context
         if not question: return
         try:
             active=self.enable.isChecked() and self.settings.value('agent_mode','intelligent')!='standard'
-            if active and not self.runtime.ready():
-                self.status.setText("Local AI not installed. Click Set up local AI."); return
             config=Resources(self.threads.value(),self.context_size.currentData(),False) if active else None
             prior=self.history.messages(self.session); self.history.message(question,context,session=self.session); self.entry.clear(); self.entry.setFocus(); self.refresh()
+            if self.host_request(question,prior): return
+            if active and not self.runtime.ready():
+                self.status.setText("Local AI not installed. Click Set up local AI."); return
             if not active:
                 self.status.setText('Saved offline. Enable on-device AI in intelligent mode to receive replies.'); return
             self.settings.setValue('agent_threads',config.threads); self.settings.setValue('agent_context_size',config.context); self.settings.sync()
@@ -299,19 +363,24 @@ class AgentChat(QWidget):
             if action is None and self.worker is not None:
                 receipt=latest_receipt(self.ledger,self.session,explicit_operation(self.worker.question))
                 if receipt and message==receipt_report(receipt): operation_id=receipt['request_id']
-            self.history.message(message,context,'assistant',model,self.session,operation_id=operation_id)
             if action is not None:
-                if action['tool'] in BATCH_TOOLS and (self.worker is None or requested_tool(self.worker.question,context,self.worker.history,self.ledger)!=action['tool']):
-                    raise ValueError('Batch operations require an explicit matching chat request.')
-                request_id=self.gateway.propose(action,session=self.session)
-                self.history.message(f'Operation #{request_id} requested. No operation executed; review and explicitly authorize it.',context,'assistant','DocArchWizard runtime',self.session)
-                self.reload_actions(); self.status.setText('Operation requested • approval required')
-            else: self.status.setText(f'Reply received in {time.monotonic()-self.started:.1f}s • verify against evidence before acting')
-        except Exception as exc: self.status.setText('Reply or proposal could not be accepted: '+str(exc))
+                raise ValueError('The language model cannot create an operation directly. Request the exact supported workflow in chat or use its application page.')
+            if operation_id is not None:
+                self.history.message(message,context,'assistant','DocArchWizard runtime',self.session,operation_id=operation_id)
+            else:
+                # Model text is advisory and cannot create authorization or execution receipts.
+                if re.search(r"\b(?:i (?:have |just )?(?:requested|initiated|submitted|executed|completed|authorized|created|loaded)|awaiting your (?:approval|authorization)|please authorize (?:this|the) (?:action|operation|request))\b",message,re.I):
+                    self.runtime_message('The model described an operation without a verified host receipt. Nothing was requested or executed. Use a supported command or open the relevant workspace.',[link('qa','Open QA/QC pipeline'),link('intake','Open intake')]); return
+                self.history.message('AI advisory response — no application operation was requested or executed by this reply.\n\n'+message[:15800],context,'assistant',model,self.session)
+            self.status.setText(f'Reply received in {time.monotonic()-self.started:.1f}s • verify against evidence before acting')
+        except Exception as exc:
+            self.runtime_message('No operation accepted: '+str(exc)); self.status.setText('Reply or proposal could not be accepted: '+str(exc))
     def reload_actions(self):
         self.pending_actions.clear()
         for aid in self.gateway.pending():
-            row=self.gateway.get(aid); snap=row['snapshot']
+            row=self.gateway.get(aid)
+            if not self.development or row.get('session')!=self.session: continue
+            snap=row['snapshot']
             self.pending_actions.addItem(f"#{aid} • {snap['tool']} • {snap['order_id']}",aid)
         self.review_action.setEnabled(self.pending_actions.count()>0)
         if not self.pending_actions.count(): self.pending_actions.addItem('No pending agent operations',None)
@@ -328,6 +397,7 @@ class AgentChat(QWidget):
             self.status.setText('Wait for active workflows before authorizing an operation.'); return
         try:
             row=self.gateway.get(aid); snap=row['snapshot']
+            if not self.development or row.get('session')!=self.session: raise ValueError('Operation is unavailable in this workspace or conversation.')
             if row['state']!='pending': raise ValueError('This request has already been decided.')
             identity=getattr(self.window(),'identity',None)
             if identity is not None: actor,ok=identity.username,True

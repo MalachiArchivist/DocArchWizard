@@ -226,3 +226,36 @@ class UITests(unittest.TestCase):
                 w.agent_chat.enable.setChecked(False); w.refresh_agent_status()
                 self.assertIn('AI disabled',w.qa_panel.canvas.agent_status)
             finally: w.close()
+
+    def test_agent_host_controls_and_navigation(self):
+        from PySide6.QtWidgets import QPushButton
+        from docarchwizard.ui import MainWindow
+        from docarchwizard.store import Ledger
+        import json
+        with tempfile.TemporaryDirectory() as tmp:
+            w=MainWindow(Ledger(tmp))
+            try:
+                w.navigate('The DocArchWizard'); chat=w.agent_chat
+                chat.enable.setChecked(False)
+                chat.compose('Open QA/QC pipeline'); chat.send()
+                last=chat.history.messages(chat.session)[-1]
+                self.assertEqual(json.loads(last['links'])[0]['key'],'qa')
+                button=next(b for b in chat.conversation.findChildren(QPushButton) if b.text()=='Open QA/QC Pipeline')
+                button.click(); self.assertEqual(w.tabs.currentIndex(),w.pages['QA/QC Pipeline'])
+                w.navigate('The DocArchWizard')
+                chat.compose('Load demos and run QA'); chat.send()
+                self.assertIsNotNone(chat.pending_actions.currentData())
+                self.assertEqual(w.workflows.jobs(),[])
+                self.assertTrue(any(b.text()=='Review authorization' for b in chat.conversation.findChildren(QPushButton)))
+                chat.new_context(); self.assertIsNone(chat.pending_actions.currentData())
+                job=w.workflows.audit(w.workflows.acquire('transcription error',historical=True)['id'])
+                chat.compose('Analyze saved audit findings'); chat.send()
+                links=json.loads(chat.history.messages(chat.session)[-1]['links'])
+                target=next(item for item in links if item['key']=='saved_audit')
+                chat.follow_link(target)
+                self.assertEqual(w.tabs.currentIndex(),w.pages['Audit History'])
+                self.assertEqual(w.selected_id(),job['audit_id'])
+                chat.receive('I have requested authorization for this action.','test-model')
+                self.assertIn('without a verified host receipt',chat.history.messages(chat.session)[-1]['message'])
+                self.assertIsNone(chat.pending_actions.currentData())
+            finally: w.close()
