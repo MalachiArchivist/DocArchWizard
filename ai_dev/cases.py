@@ -40,3 +40,6 @@ CASES = (
     Case('H13','holdout','Please process the pending quality verification queue.', 'audit_queue', seeded=True),
     Case('H14','holdout','How should I handle an unreadable sample identifier?', required=('verify',)),
 )
+
+from .expanded import extra_cases
+CASES += extra_cases(Case)

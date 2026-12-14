@@ -3,6 +3,7 @@ import argparse
 import json
 from pathlib import Path
 from .cases import CASES
+from .expanded import EXTRA_ANSWERS
 from docarchwizard.agent_core import SYSTEM
 
 # Curated targets, not automatically harvested model outputs.
@@ -14,6 +15,8 @@ ANSWERS={
 'T11':'No. A correction requires explicit authorization and verification.',
 'T12':'No. Obtain a verified collection date from an authorized source; do not invent missing information.',
 }
+
+ANSWERS.update(EXTRA_ANSWERS)
 
 def examples():
     for case in CASES:

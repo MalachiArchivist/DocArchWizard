@@ -48,6 +48,7 @@ CAPABILITIES = (
     Capability('manual_review', 'QA/QC Review', page='QA/QC Review', aliases=('qa/qc review','manual review')),
     Capability('history', 'Audit History', page='Audit History', aliases=('audit history','history')),
     Capability('studio', 'Agent Studio', page='Agent Studio', aliases=('agent studio','company knowledge','laboratory rules','document profiles'), administrator=True),
+    Capability('finance','Finance & ROI',page='Finance & ROI',aliases=('finance','finance & roi','financial statistics','roi'),administrator=True),
     Capability('settings', 'Settings', page='Settings', aliases=('settings','preferences')),
     Capability('chat', 'The DocArchWizard', page='The DocArchWizard', aliases=('chat','the docarchwizard')),
     Capability('simulator', 'Synthetic Laboratory', page='Synthetic Laboratory', aliases=('synthetic laboratory','simulator','demo generator'), development=True),

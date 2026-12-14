@@ -1,0 +1,7 @@
+# DOC-022: Development queue and financial reporting
+
+In the development workspace, Document Scanner can monitor a selected parent of completed Synthetic Laboratory batches. The simulator publishes its batches by renaming a temporary folder, so the queue only considers published `synthetic-*` directories containing manifests. Start explicitly; stop prevents new batches, not the current operation. The queue claims each directory once in the current workspace ledger. Failed or interrupted claims are held, not silently retried. Manual reruns can create additional audit entries. A fresh disposable development workspace has a fresh queue. This is not a production scanner watcher.
+
+Finance & ROI is administrator-only. Set the date range and total period costs; the loaded hourly rate is used to estimate labor value. Record documented operation measurements using unique operation references and approved baseline versions. Development measurements are always synthetic. Reports exclude synthetic events by default; no data produces no savings estimate. Machine time is not employee time. Costs are entered for the selected reporting period, not automatically prorated. No direct cash savings are inferred. No automatic production labor measurement exists yet.
+
+The agent can navigate to Finance & ROI through its validated capability registry. Automatic finance explanations, production LIMS integration, actual human-time instrumentation and production crash recovery remain pending.

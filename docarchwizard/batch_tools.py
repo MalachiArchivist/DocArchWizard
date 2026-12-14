@@ -19,14 +19,14 @@ def requested_tool(question, context='general', history=(), ledger=None):
     if re.search(r"\b(?:not|never|don't|dont|without|how|why|what if|explain|would|could|should|whether|hypothetically)\b", q): return None
     if re.search(r'\b(?:correct|fix|delete|remove|commit|update|modify|change|all historical|re-?audit)\b',q): return None
     if re.search(r'\bdemo-[a-z0-9-]+\b',q): return None
-    create = r'\b(?:load|create|generate|add|seed|make|prepare)\b'
-    demo = r'\b(?:demos?|synthetic|mock)\b'
+    create = r'\b(?:load|create|generate|add|seed|make|prepare|stage)\b'
+    demo = r'\b(?:demos?|synthetic|mock|fictional)\b'
     load = bool(re.search(create,q) and re.search(demo,q))
     # Resolve short references using only the latest user turn in this conversation.
     if re.fullmatch(r'(?:please )?(?:make|create|generate|load) (?:some )?(?:synthetic|demo) ones[.!]?',q):
         prior=next((r.get('message','') for r in reversed(list(history)) if r.get('role')=='user' and r.get('context')==context),'')
         load=bool(re.search(r'\b(?:cocs?|chains? of custod(?:y|ies)|documents?|records?|demos?)\b',prior,re.I))
-    audit=bool(re.search(r'\b(?:run|perform|start|execute|do)\b.{0,45}\b(?:qa(?:/qc)?|qc|audits?|quality control)\b',q) or re.search(r'\brun (?:them|the demos) through\b',q))
+    audit=bool(re.search(r'\b(?:run|perform|start|execute|do|process)\b.{0,45}\b(?:qa(?:/qc)?|qc|audits?|quality control|quality verification)\b',q) or re.search(r'\brun (?:them|the demos) through\b',q))
     conditional=bool(re.search(r'\b(?:if|unless|only when)\b',q))
     if not conditional and re.search(r'\b(?:do|run|start|perform)\b.{0,40}\bsynthetic intake workflow\b',q): return 'run_demo_intake'
     if load and audit:

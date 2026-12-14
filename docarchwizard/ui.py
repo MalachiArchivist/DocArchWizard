@@ -108,7 +108,7 @@ class MainWindow(QMainWindow):
         layout.addLayout(header)
         status = QLabel('DEVELOPMENT • SYNTHETIC DATA ONLY • LOCAL MOCK LIMS ONLY'); status.setObjectName('muted'); layout.addWidget(status)
         self.workspace_tabs=QTabBar(); self.workspace_tabs.setExpanding(True)
-        for name in ('Quality Workspace','The DocArchWizard','Agent Studio','Settings'): self.workspace_tabs.addTab(name)
+        for name in ('Quality Workspace','The DocArchWizard','Agent Studio','Settings','Finance & ROI'): self.workspace_tabs.addTab(name)
         layout.addWidget(self.workspace_tabs)
         body = QHBoxLayout(); layout.addLayout(body,1)
         self.nav = QListWidget(); self.nav.setObjectName('navigation'); self.nav.setFixedWidth(185); body.addWidget(self.nav)
@@ -176,13 +176,20 @@ class MainWindow(QMainWindow):
         self.qa_panel.discuss_job.connect(self.discuss_workflow_audit)
         from .document_scan_ui import DocumentScanPanel
         _, scan_layout=self.page("Document Scanner", "Local OCR and original document evidence")
-        self.scan_panel=DocumentScanPanel(ledger); scan_layout.addWidget(self.scan_panel,1)
+        self.scan_panel=DocumentScanPanel(ledger,development=bool(workspace and workspace.development),on_saved=self.refresh); scan_layout.addWidget(self.scan_panel,1)
         self.simulator_panel=None
         if workspace and workspace.development:
             from .simulator_ui import SimulatorPanel
             _, simulator_layout=self.page("Synthetic Laboratory", "Development-only document generation")
             self.simulator_panel=SimulatorPanel(); simulator_layout.addWidget(self.simulator_panel,1)
         self.build_settings()
+        from .impact_ui import ImpactPanel
+        self.impact_panel=None
+        if identity is None or identity.role=='Administrator':
+            _, finance_layout=self.page('Finance & ROI','Measured operational value and period costs')
+            self.impact_panel=ImpactPanel(ledger,self.settings,bool(workspace and workspace.development)); finance_layout.addWidget(self.impact_panel,1)
+            self.nav.item(self.pages['Finance & ROI']).setHidden(True)
+        else: self.workspace_tabs.setTabEnabled(4,False)
         if identity is not None and identity.role!='Administrator':
             self.tabs.widget(self.pages['Agent Studio']).setEnabled(False)
             self.workspace_tabs.setTabEnabled(2,False)
@@ -271,16 +278,18 @@ class MainWindow(QMainWindow):
         return widget, layout
 
     def navigate(self, name):
+        if name=='Finance & ROI' and self.impact_panel is None: return
         index=self.pages.get(name,self.pages['QA/QC Review']); self.nav.setCurrentRow(index); self.tabs.setCurrentIndex(index); self.sync_workspace(index)
 
     def sync_workspace(self,index):
         name=next((k for k,v in self.pages.items() if v==index),'Overview')
-        group={'The DocArchWizard':1,'Agent Studio':2,'Settings':3}.get(name,0)
+        group={'The DocArchWizard':1,'Agent Studio':2,'Settings':3,'Finance & ROI':4}.get(name,0)
         if group==0: self.quality_page=name
         self.nav.setVisible(group==0)
         old=self.workspace_tabs.blockSignals(True); self.workspace_tabs.setCurrentIndex(group); self.workspace_tabs.blockSignals(old)
     def switch_workspace(self,index):
-        self.navigate((self.quality_page,'The DocArchWizard','Agent Studio','Settings')[index])
+        if index==4 and self.impact_panel is None: return
+        self.navigate((self.quality_page,'The DocArchWizard','Agent Studio','Settings','Finance & ROI')[index])
     def build_settings(self):
         _, outer=self.page('Settings','Preferences are stored on this workstation only.')
         scroll=QScrollArea(); scroll.setWidgetResizable(True); outer.addWidget(scroll,1)
